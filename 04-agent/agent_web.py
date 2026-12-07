@@ -111,11 +111,32 @@ def chat_agent(message, history):
                 "tool_call_id": tool_call["id"],
                 "content": result
             })
-            
-        # 第二次请求：拿结果去生成最终回答
-        final_data = {"model": "deepseek-chat", "messages": messages}
-        final_res = requests.post("https://api.deepseek.com/chat/completions", headers=headers, json=final_data)
-        return final_res.json()["choices"][0]["message"]["content"]
+        # 第二次请求：拿结果去生成最终回答（第二版，开启流式输出）
+        final_data = {
+            "model": "deepseek-chat", 
+            "messages": messages,
+            "stream": True  # 告诉大模型：我要启动流式输出
+        }
+        # 注意请求里加了 stream=True
+        final_res = requests.post("https://api.deepseek.com/chat/completions", headers=headers, json=final_data, stream=True)
+        
+        # 逐行读取流式数据
+        for line in final_res.iter_lines():
+            if line:
+                line_text = line.decode('utf-8')
+                # 流式数据通常以 "data: " 开头
+                if line_text.startswith("data: "):
+                    data_str = line_text[6:] # 去掉 "data: " 前缀
+                    if data_str == "[DONE]": # 结束标志
+                        break
+                    try:
+                        chunk = json.loads(data_str)
+                        delta = chunk["choices"][0]["delta"]
+                        # 如果这个数据块里有文字内容，就用 yield 吐出来
+                        if "content" in delta:
+                            yield delta["content"]
+                    except Exception:
+                        pass # 忽略解析不完整的空包
     else:
         # 不需要工具，直接返回
         return ai_msg["content"]
